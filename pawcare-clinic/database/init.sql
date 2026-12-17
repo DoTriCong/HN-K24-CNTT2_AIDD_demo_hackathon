@@ -3,6 +3,7 @@ USE pawcare_db;
 
 DROP TABLE IF EXISTS reschedule_logs;
 DROP TABLE IF EXISTS stays;
+DROP TABLE IF EXISTS kennel_locks;
 
 CREATE TABLE stays (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -14,6 +15,12 @@ CREATE TABLE stays (
   total_price INT NOT NULL,
   status VARCHAR(20) NOT NULL DEFAULT 'BOOKED'
 );
+
+-- One row per kennel type. Locked (SELECT ... FOR UPDATE) while checking capacity.
+CREATE TABLE kennel_locks (
+  kennel_type VARCHAR(10) PRIMARY KEY
+);
+INSERT INTO kennel_locks (kennel_type) VALUES ('SMALL'), ('LARGE');
 
 -- Default system date (PAWCARE_TODAY): 2026-12-20
 INSERT INTO stays (pet_name, owner_name, kennel_type, check_in_date, nights, total_price, status) VALUES
