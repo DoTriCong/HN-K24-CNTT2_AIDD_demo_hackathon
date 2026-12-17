@@ -46,6 +46,12 @@ public class Stay {
   @Column(nullable = false)
   private int totalFee;
 
+  @Column(nullable = false)
+  private int discount;
+
+  /** Null until the stay is completed. */
+  private Integer finalAmount;
+
   protected Stay() {
   }
 
@@ -65,6 +71,12 @@ public class Stay {
     this.totalFee += fee;
   }
 
+  public void complete(int appliedDiscount) {
+    this.discount = appliedDiscount;
+    this.finalAmount = totalPrice + totalFee - appliedDiscount;
+    this.status = StayStatus.COMPLETED;
+  }
+
   public void cancel() {
     this.status = StayStatus.CANCELLED;
   }
@@ -79,4 +91,6 @@ public class Stay {
   public StayStatus getStatus() { return status; }
   public int getRescheduleCount() { return rescheduleCount; }
   public int getTotalFee() { return totalFee; }
+  public int getDiscount() { return discount; }
+  public Integer getFinalAmount() { return finalAmount; }
 }

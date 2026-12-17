@@ -15,7 +15,9 @@ CREATE TABLE stays (
   total_price INT NOT NULL,
   status VARCHAR(20) NOT NULL DEFAULT 'BOOKED',
   reschedule_count INT NOT NULL DEFAULT 0,
-  total_fee INT NOT NULL DEFAULT 0
+  total_fee INT NOT NULL DEFAULT 0,
+  discount INT NOT NULL DEFAULT 0,
+  final_amount INT NULL
 );
 
 CREATE TABLE reschedule_logs (
@@ -46,3 +48,6 @@ INSERT INTO stays (pet_name, owner_name, kennel_type, check_in_date, nights, tot
   ('Bi',    'Hoang Duc Anh',   'SMALL', '2026-12-26', 1, 200000, 'BOOKED'),
   ('Na',    'Bui Thanh Mai',   'SMALL', '2026-12-26', 1, 200000, 'BOOKED'),
   ('Xoai',  'Dang Quang Vinh', 'SMALL', '2026-12-26', 1, 200000, 'BOOKED');
+
+-- The sample COMPLETED stay was paid in full, keep the daily report consistent.
+UPDATE stays SET final_amount = total_price + total_fee - discount WHERE status = 'COMPLETED';

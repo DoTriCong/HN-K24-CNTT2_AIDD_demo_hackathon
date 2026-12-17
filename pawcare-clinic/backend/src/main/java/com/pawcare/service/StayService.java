@@ -88,6 +88,16 @@ public class StayService {
     return new RescheduleResponse(stay, fee, logRepository.findByStayIdOrderByIdAsc(id));
   }
 
+  public Stay complete(Long id, String loyaltyCode) {
+    Stay stay = lockBooked(id, "hoàn tất");
+    int discount = StayRules.loyaltyDiscount(loyaltyCode, stay.getTotalPrice(), stay.getNights());
+    if (discount < 0) {
+      throw ApiException.badRequest("Mã ưu đãi không hợp lệ hoặc đơn dưới 2 đêm");
+    }
+    stay.complete(discount);
+    return stay;
+  }
+
   @Transactional(readOnly = true)
   public List<RescheduleLog> history(Long id) {
     if (!stayRepository.existsById(id)) {
