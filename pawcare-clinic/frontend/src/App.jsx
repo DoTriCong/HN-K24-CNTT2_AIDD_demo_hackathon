@@ -1,4 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { api } from "./api.js";
+import { money } from "./format.js";
+import StayDetail from "./components/StayDetail.jsx";
+import DailyReport from "./components/DailyReport.jsx";
 
 const INITIAL_FORM = {
   petName: "",
@@ -8,58 +12,127 @@ const INITIAL_FORM = {
   nights: 2,
 };
 
+const NO_FILTER = { petName: "", status: "" };
+
 export default function App() {
   const [today, setToday] = useState("...");
-  const [stays] = useState([]);
+  const [stays, setStays] = useState([]);
   const [form, setForm] = useState(INITIAL_FORM);
-  const [statusFilter, setStatusFilter] = useState("");
-  const [petNameFilter, setPetNameFilter] = useState("");
+  const [filter, setFilter] = useState(NO_FILTER);
+  const [appliedFilter, setAppliedFilter] = useState(NO_FILTER);
+  const [detail, setDetail] = useState(null);
   const [reportDate, setReportDate] = useState("2026-12-26");
+  const [report, setReport] = useState(null);
   const [banner, setBanner] = useState(null);
 
-  useEffect(() => {
-    fetch("/api/health")
-      .then((res) => res.json())
-      .then((data) => setToday(data.today || "2026-12-20"))
-      .catch(() => setBanner({ type: "err", text: "Chưa kết nối được Backend tại cổng 8080." }));
-  }, []);
+  const showError = useCallback((error) => setBanner({ type: "err", text: error.message }), []);
 
-  function notifyNotConnected(featureName) {
-    setBanner({
-      type: "err",
-      text: `Chức năng "${featureName}" chưa được cài đặt và ghép nối API.`,
-    });
+  const loadStays = useCallback(async () => {
+    setStays(await api.listStays(appliedFilter.petName, appliedFilter.status));
+  }, [appliedFilter]);
+
+  useEffect(() => {
+    api.health().then((data) => setToday(data.today)).catch(showError);
+  }, [showError]);
+
+  useEffect(() => {
+    loadStays().catch(showError);
+  }, [loadStays, showError]);
+
+  /** Runs a change, then refreshes the list and the report that is on screen. */
+  async function run(action) {
+    setBanner(null);
+    try {
+      const message = await action();
+      setBanner({ type: "ok", text: message });
+      await loadStays();
+      if (report) setReport(await api.dailyReport(report.date));
+    } catch (error) {
+      showError(error);
+    }
   }
+
+  async function openDetail(stay) {
+    setBanner(null);
+    try {
+      setDetail({ stay, history: await api.history(stay.id) });
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  const createStay = (e) => {
+    e.preventDefault();
+    run(async () => {
+      const stay = await api.createStay({ ...form, nights: Number(form.nights) });
+      setForm(INITIAL_FORM);
+      return `Đã tạo đơn #${stay.id}, tổng tiền ${money(stay.totalPrice)}.`;
+    });
+  };
+
+  const cancelStay = (stay) => {
+    if (!window.confirm(`Huỷ đơn #${stay.id} của ${stay.petName}?`)) return;
+    run(async () => {
+      const updated = await api.cancelStay(stay.id);
+      if (detail?.stay.id === stay.id) setDetail({ ...detail, stay: updated });
+      return `Đã huỷ đơn #${stay.id}.`;
+    });
+  };
+
+  const reschedule = (id, newDate) =>
+    run(async () => {
+      const result = await api.rescheduleStay(id, newDate);
+      setDetail({ stay: result.stay, history: result.history });
+      return `Đã đổi lịch đơn #${id}, phí lần này ${money(result.fee)}.`;
+    });
+
+  const complete = (id, loyaltyCode) =>
+    run(async () => {
+      const stay = await api.completeStay(id, loyaltyCode);
+      setDetail((current) => ({ ...current, stay }));
+      return `Đơn #${id} đã hoàn tất, thực thu ${money(stay.finalAmount)}.`;
+    });
+
+  const viewReport = async () => {
+    setBanner(null);
+    try {
+      setReport(await api.dailyReport(reportDate));
+    } catch (error) {
+      setReport(null);
+      showError(error);
+    }
+  };
 
   return (
     <div>
       <h1>PawCare - Quản lý lịch lưu trú thú cưng</h1>
       <div className="meta">Ngày hệ thống (TODAY): {today}</div>
 
-      {banner && <div className={`banner ${banner.type}`}>{banner.text}</div>}
+      {banner && (
+        <div className={`banner sticky ${banner.type}`} role="status">
+          {banner.text}
+        </div>
+      )}
 
       <div className="card">
         <h3>Tạo đơn lưu trú mới</h3>
-        <form
-          className="form-grid"
-          onSubmit={(e) => {
-            e.preventDefault();
-            notifyNotConnected("Tạo đơn lưu trú");
-          }}
-        >
+        <form className="form-grid" onSubmit={createStay}>
           <input
+            name="petName"
             placeholder="Tên thú cưng"
             value={form.petName}
             onChange={(e) => setForm({ ...form, petName: e.target.value })}
             required
           />
           <input
+            name="ownerName"
             placeholder="Tên chủ nuôi"
             value={form.ownerName}
             onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
             required
           />
           <select
+            name="kennelType"
             value={form.kennelType}
             onChange={(e) => setForm({ ...form, kennelType: e.target.value })}
           >
@@ -67,12 +140,14 @@ export default function App() {
             <option value="LARGE">Chuồng LARGE (250.000/đêm)</option>
           </select>
           <input
+            name="checkInDate"
             type="date"
             value={form.checkInDate}
             onChange={(e) => setForm({ ...form, checkInDate: e.target.value })}
             required
           />
           <input
+            name="nights"
             type="number"
             min="1"
             max="30"
@@ -86,73 +161,111 @@ export default function App() {
 
       <div className="card">
         <h3>Danh sách đơn lưu trú</h3>
-        <div className="filter-row">
+        <form
+          className="filter-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setBanner(null);
+            setAppliedFilter({ ...filter });
+          }}
+        >
           <input
+            name="filterName"
             placeholder="Tìm theo tên thú cưng..."
-            value={petNameFilter}
-            onChange={(e) => setPetNameFilter(e.target.value)}
+            value={filter.petName}
+            onChange={(e) => setFilter({ ...filter, petName: e.target.value })}
           />
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <select
+            name="filterStatus"
+            value={filter.status}
+            onChange={(e) => setFilter({ ...filter, status: e.target.value })}
+          >
             <option value="">Tất cả trạng thái</option>
             <option value="BOOKED">BOOKED</option>
             <option value="CANCELLED">CANCELLED</option>
             <option value="COMPLETED">COMPLETED</option>
           </select>
-          <button type="button" onClick={() => notifyNotConnected("Lọc danh sách đơn")}>
-            Lọc
-          </button>
-        </div>
+          <button type="submit">Lọc</button>
+        </form>
 
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Thú cưng</th>
-              <th>Chủ nuôi</th>
-              <th>Chuồng</th>
-              <th>Ngày nhận</th>
-              <th>Số đêm</th>
-              <th>Tổng tiền</th>
-              <th>Phí đổi</th>
-              <th>Số lần đổi</th>
-              <th>Trạng thái</th>
-              <th>Thao tác</th>
-            </tr>
-          </thead>
-          <tbody>
-            {stays.length === 0 ? (
+        <div className="table-scroll">
+          <table data-testid="stays">
+            <thead>
               <tr>
-                <td colSpan="11">Chưa có dữ liệu — sinh viên xây dựng API và ghép nối vào bảng này.</td>
+                <th>ID</th>
+                <th>Thú cưng</th>
+                <th>Chủ nuôi</th>
+                <th>Chuồng</th>
+                <th>Ngày nhận</th>
+                <th>Số đêm</th>
+                <th>Tổng tiền</th>
+                <th>Phí đổi</th>
+                <th>Số lần đổi</th>
+                <th>Trạng thái</th>
+                <th>Thao tác</th>
               </tr>
-            ) : (
-              stays.map((stay) => (
-                <tr key={stay.id}>
-                  <td>{stay.id}</td>
-                  <td>{stay.petName}</td>
-                  <td>{stay.ownerName}</td>
-                  <td>{stay.kennelType}</td>
-                  <td>{stay.checkInDate}</td>
-                  <td>{stay.nights}</td>
-                  <td>{stay.totalPrice}</td>
-                  <td>{stay.totalFee || 0}</td>
-                  <td>{stay.rescheduleCount || 0}</td>
-                  <td>{stay.status}</td>
-                  <td>-</td>
+            </thead>
+            <tbody>
+              {stays.length === 0 ? (
+                <tr>
+                  <td colSpan="11">Không có đơn phù hợp.</td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                stays.map((stay) => (
+                  <tr key={stay.id}>
+                    <td>{stay.id}</td>
+                    <td>{stay.petName}</td>
+                    <td>{stay.ownerName}</td>
+                    <td>{stay.kennelType}</td>
+                    <td>{stay.checkInDate}</td>
+                    <td>{stay.nights}</td>
+                    <td>{money(stay.totalPrice)}</td>
+                    <td>{money(stay.totalFee)}</td>
+                    <td>{stay.rescheduleCount}</td>
+                    <td>{stay.status}</td>
+                    <td className="actions">
+                      <button type="button" className="secondary" onClick={() => openDetail(stay)}>
+                        Chi tiết
+                      </button>
+                      {stay.status === "BOOKED" && (
+                        <button type="button" onClick={() => cancelStay(stay)}>
+                          Huỷ
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
+
+      {detail && (
+        <StayDetail
+          key={detail.stay.id}
+          stay={detail.stay}
+          history={detail.history}
+          onReschedule={reschedule}
+          onComplete={complete}
+          onClose={() => setDetail(null)}
+        />
+      )}
 
       <div className="card">
         <h3>Báo cáo công suất và doanh thu theo ngày</h3>
         <div className="filter-row">
-          <input type="date" value={reportDate} onChange={(e) => setReportDate(e.target.value)} />
-          <button type="button" onClick={() => notifyNotConnected("Báo cáo ngày")}>
+          <input
+            name="reportDate"
+            type="date"
+            value={reportDate}
+            onChange={(e) => setReportDate(e.target.value)}
+          />
+          <button type="button" onClick={viewReport}>
             Xem báo cáo
           </button>
         </div>
+        {report && <DailyReport report={report} />}
       </div>
     </div>
   );
