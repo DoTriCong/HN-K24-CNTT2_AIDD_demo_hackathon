@@ -40,6 +40,12 @@ public class Stay {
   @Column(nullable = false, columnDefinition = "varchar(20)")
   private StayStatus status;
 
+  @Column(nullable = false)
+  private int rescheduleCount;
+
+  @Column(nullable = false)
+  private int totalFee;
+
   protected Stay() {
   }
 
@@ -51,6 +57,12 @@ public class Stay {
     this.nights = nights;
     this.totalPrice = kennelType.getPricePerNight() * nights;
     this.status = StayStatus.BOOKED;
+  }
+
+  public void reschedule(LocalDate newDate, int fee) {
+    this.checkInDate = newDate;
+    this.rescheduleCount++;
+    this.totalFee += fee;
   }
 
   public void cancel() {
@@ -65,4 +77,6 @@ public class Stay {
   public int getNights() { return nights; }
   public int getTotalPrice() { return totalPrice; }
   public StayStatus getStatus() { return status; }
+  public int getRescheduleCount() { return rescheduleCount; }
+  public int getTotalFee() { return totalFee; }
 }

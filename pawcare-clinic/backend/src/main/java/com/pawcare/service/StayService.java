@@ -1,12 +1,16 @@
 package com.pawcare.service;
 
 import com.pawcare.dto.CreateStayRequest;
+import com.pawcare.dto.RescheduleResponse;
 import com.pawcare.exception.ApiException;
 import com.pawcare.model.KennelType;
+import com.pawcare.model.RescheduleLog;
 import com.pawcare.model.Stay;
 import com.pawcare.model.StayStatus;
+import com.pawcare.repository.RescheduleLogRepository;
 import com.pawcare.repository.StayRepository;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,12 +24,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class StayService {
   private final StayRepository stayRepository;
   private final CapacityGuard capacityGuard;
+  private final RescheduleLogRepository logRepository;
   private final LocalDate today;
 
   public StayService(StayRepository stayRepository, CapacityGuard capacityGuard,
-      @Value("${pawcare.today}") String today) {
+      RescheduleLogRepository logRepository, @Value("${pawcare.today}") String today) {
     this.stayRepository = stayRepository;
     this.capacityGuard = capacityGuard;
+    this.logRepository = logRepository;
     this.today = LocalDate.parse(today);
   }
 
@@ -58,6 +64,36 @@ public class StayService {
     Stay stay = lockBooked(id, "huỷ");
     stay.cancel();
     return stay;
+  }
+
+  public RescheduleResponse reschedule(Long id, String rawNewDate) {
+    LocalDate newDate = InputParser.date(rawNewDate, "newCheckInDate");
+    Stay stay = lockBooked(id, "đổi lịch");
+    LocalDate oldDate = stay.getCheckInDate();
+    long daysNotice = ChronoUnit.DAYS.between(today, oldDate);
+    if (daysNotice < 0) {
+      throw ApiException.conflict("Đơn #" + id + " đã quá ngày nhận chuồng, không thể đổi lịch");
+    }
+    if (newDate.equals(oldDate) || newDate.isBefore(today)) {
+      throw ApiException.badRequest("Ngày mới phải khác ngày cũ và không trước " + today);
+    }
+    if (stay.getRescheduleCount() >= StayRules.MAX_RESCHEDULES) {
+      throw ApiException.conflict("Đơn #" + id + " đã đổi lịch tối đa " + StayRules.MAX_RESCHEDULES + " lần");
+    }
+    capacityGuard.requireFreeSlot(stay.getKennelType(), newDate);
+
+    int fee = StayRules.rescheduleFee(stay.getTotalPrice(), daysNotice);
+    stay.reschedule(newDate, fee);
+    logRepository.save(new RescheduleLog(id, oldDate, newDate, Math.toIntExact(daysNotice), fee, today));
+    return new RescheduleResponse(stay, fee, logRepository.findByStayIdOrderByIdAsc(id));
+  }
+
+  @Transactional(readOnly = true)
+  public List<RescheduleLog> history(Long id) {
+    if (!stayRepository.existsById(id)) {
+      throw ApiException.notFound("Không tìm thấy đơn #" + id);
+    }
+    return logRepository.findByStayIdOrderByIdAsc(id);
   }
 
   private Stay lockBooked(Long id, String action) {
